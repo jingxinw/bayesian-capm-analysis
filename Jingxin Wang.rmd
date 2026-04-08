@@ -1,0 +1,367 @@
+
+---
+title: "Assignment 4"
+author: "YOUR NAME"
+date: "November 11, 2025 (due November 18, 11:59 pm, 2025)"
+output: pdf_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+Honor Code: 
+
+This is an **individual** assignment. No discussion with other students is allowed. You may use course notes and R help.
+
+Important:  
+
+- Write the requested helper functions below. This rmd file is not graded, but you must upload it to Canvas.  If you do not upload, you lose 10% of the grade. 
+
+- For each sub-question, compute your answer in R, then round to 3 decimals with `round(x, 3)` and copy and paste that number into Canvas for the corresponding item (assg4ques1–assg4ques3).  
+
+- Exact match is required to receive credit.
+
+Run this chunk first:
+
+```{r}
+
+rm(list = ls())
+library(rprojroot)
+projpath <- find_rstudio_root_file()
+datapath   <- file.path(projpath, "data")
+outputpath <- file.path(projpath, "output")
+source(file.path(projpath, "R", "tools.r"))
+symbols = c("MSFT","AAPL","WMT")
+prmdf = getfinmdatnewvec(symbols = symbols)
+dts = as.yearmon(rownames(prmdf))
+t = "Dec 2023"
+prmdfIS = dplyr::filter(prmdf,dts <= t)
+prmdfOOS = dplyr::filter(prmdf,dts > t)
+prmnames = names(prmdf)[1:3];
+
+```
+
+---
+
+## Question 1: 
+
+a) Write a helper function mvrcapm() that has these inputs 
+- prmnames (a character vector of prmnames, such as prmmsft, prmaapl)
+- datIS (a data.frame object that contains data on prmnames, Mkt and perhaps other factors)
+- includeint (a logical vector; TRUE means that an intercept is included in the mvr for the corresponding symbol and FALSE means it is not)
+- trainsize (with default = 20)
+
+With these inputs the function mvrcapm() should output the following quantities in a list object
+- frmls (a list object containing the formula of the multivariate CAPM. This formula is built up from prmnames, Mkt and includeint)
+- thetam (a MCMC object from running cbw537::MCMCsureg() using frmls, datIS, trainsize = 20 and mvr = FALSE). None of the other defaults of cbw537::MCMCsureg() should be changed. 
+- summaryout (a matrix object that is the return of cbw537::summary.cbw())
+- corrout (a matrix object that is the output of cbw537::summarycorr())
+- logmarg (a numeric object that is the logmarglik of the model)
+
+```{r}
+# not graded
+mvrcapm <- function(prmnames, datIS, includeint, trainsize = 20) {
+  frmls <- list()
+  i <- 1
+  
+  for (prmname in prmnames) {
+    frm <- reformulate("Mkt", response = prmname, intercept = includeint[i])
+    frmls[[prmname]] <- frm
+    i <- i + 1
+  }
+  
+
+  thetam <- cbw537::MCMCsureg(
+    modelfrmls = frmls,
+    data       = datIS,
+    trainsize  = trainsize,
+    mvr        = FALSE
+  )
+  
+  # 3. summary / corr / logmarg / logplik
+  summaryout <- cbw537::summary.cbw(thetam = thetam)
+  corrout    <- cbw537::summarycorr(thetam = thetam)
+  logmarg    <- cbw537::logmarglik(thetam)
+  logplik    <- cbw537::logplik(thetam) 
+  
+  rlist <- list(
+    frmls      = frmls,
+    thetam     = thetam,
+    summaryout = summaryout,
+    corrout    = corrout,
+    logmarg    = logmarg,
+    logplik    = logplik
+  )
+  
+  return(rlist)
+}
+
+
+
+
+```
+
+Now answer the following questions and paste to **assg4ques1** on canvas the results you get on doing round(x,3):
+
+b) Use mvrcapm() to estimate the multivariate CAPM model for prmnames = names(prmdf)[1:3] on the data in prmdfIS with includeint = c(FALSE,FALSE,FALSE) and trainsize = 20. For MSFT, what is posterior mean of beta of Mkt?
+
+```{r}
+q1 = mvrcapm(
+  prmnames = names(prmdf)[1:3],
+  datIS = prmdfIS,
+  includeint = c(FALSE, FALSE, FALSE),
+  trainsize = 20
+)
+
+round(q1$summaryout[1, "postmean"], 3)
+
+```
+
+c) For WMT, what is the posterior mean of beta of Mkt? 
+
+```{r}
+round(q1$summaryout[3, "postmean"], 3)
+```
+
+d) What is the value of posterior mean of the error correlation between MSFT and WMT divided by the posterior sd of the error correlation between MSFT and WMT?
+
+```{r}
+corr <- q1$corrout
+row_msft_wmt <- grep("prmsft.*prmwmt", rownames(corr), ignore.case = TRUE)
+
+pm  <- corr[row_msft_wmt, "postmean"]
+psd <- corr[row_msft_wmt, "postsd"]
+
+round(pm / psd, 3)
+
+
+
+```
+
+e) What is the log marginal likelihood of this model? 
+
+```{r}
+round(q1$logmarg, 3)
+```
+
+f) What is the log marginal likelihood of the same model with includeint = c(TRUE,TRUE,TRUE)? 
+
+```{r}
+q2 = mvrcapm(
+  prmnames   = names(prmdf)[1:3],
+  datIS      = prmdfIS,
+  includeint = c(TRUE, TRUE, TRUE),
+  trainsize  = 20
+)
+
+round(q2$logmarg, 3)
+
+
+```
+
+
+## Question 2
+
+a) Create a new helper function called mvrcapm1(). This function is the same as the previous function, but with two changes: 
+- it has an additional input called 
+datOOS with the same columns as datIS but with out of sample rows
+
+This function outputs the same objects as mvrCAPM, but it also has one additional output:
+- logplik (the log predictive likelihood of the data on prnames in the OOS period)
+
+```{r}
+# not graded
+mvrcapm1 <- function(prmnames, datIS, datOOS, includeint, trainsize = 20) {
+  
+  frmls <- list()
+  i <- 1
+  for (prmname in prmnames) {
+    frm <- reformulate("Mkt",
+                       response  = prmname,
+                       intercept = includeint[i])
+    frmls[[prmname]] <- frm
+    i <- i + 1
+  }
+  
+  thetam <- cbw537::MCMCsureg(
+    modelfrmls = frmls,
+    data       = datIS,
+    trainsize  = trainsize,
+    mvr        = FALSE
+  )
+  
+  summaryout <- cbw537::summary.cbw(thetam)
+  corrout    <- cbw537::summarycorr(thetam)
+  logmarg    <- cbw537::logmarglik(thetam)
+  
+  logplik <- cbw537::logplik(
+    thetam   = thetam,
+    data     = datOOS,
+    frmls    = frmls,
+    prmnames = prmnames
+  )
+  
+  return(list(
+    frmls      = frmls,
+    thetam     = thetam,
+    summaryout = summaryout,
+    corrout    = corrout,
+    logmarg    = logmarg,
+    logplik    = logplik
+  ))
+}
+
+
+
+
+```
+
+Use mvrcapm1() with prmnames = names(prmdf)[1:3], datIS = prmdfIS, datOOS = prmdfOOS, trainsize = 20 and answer the following questions.  Paste the answers into **assg4ques2** on canvas after doing round(ans,3).
+
+b) What is the log predictive likelihood of the mvr CAPM model when includeint = c(FALSE,FALSE,FALSE)? 
+
+```{r}
+q2b <- mvrcapm1(
+  prmnames   = names(prmdf)[1:3],
+  datIS      = prmdfIS,
+  datOOS     = prmdfOOS,
+  includeint = c(FALSE, FALSE, FALSE),
+  trainsize  = 20
+)
+
+round(q2b$logplik, 3)
+
+
+
+```
+
+c) What is the log predictive likelihood of the mvr CAPM model when includeint = c(TRUE,TRUE,TRUE)? 
+
+```{r}
+p3 <- mvrcapm1(
+  prnames   = names(prmdf)[1:3],
+  datIS     = prmdfIS,
+  datOOS    = prmdfOOS,
+  includeint = c(TRUE, TRUE, TRUE),
+  trainsize = 20
+)
+
+round(as.numeric(p3[['logplik']]), 3)
+
+
+
+```
+
+d) Is the log predictive likelihood of the includeint = c(FALSE,FALSE,FALSE) model higher than that of the includeint = c(TRUE,TRUE,TRUE) model?  Answer TRUE or FALSE.
+
+```{r}
+log1 <- as.numeric(p2[['logplik']])
+log2 <- as.numeric(p3[['logplik']])
+
+log1 > log2
+
+```
+
+---
+
+## Question 3
+
+a) Write a helper function mvrcapmprice() that has these inputs 
+- prmnames (a character vector of prmnames, such as prmmsft, prmaapl)
+- datIS (a data.frame object that contains data on prmnames, Mkt and perhaps other factors)
+- trainsize (with default = 20)
+
+With these inputs the function mvrcapmprice() should output the following quantities in a list object
+- frmlsls (a list of list object containing the formulas of the multivariate CAPM with all the different combinations of includeint. This object can be created with the function makemodelformulasintoffon() in tools.r
+- thetamls (a list of MCMC objects from running cbw537::MCMCsureg() using each frmls in frmlsls, datIS, trainsize = 20 and mvr = FALSE). None of the other defaults of cbw537::MCMCsureg() should be changed. 
+- summaryoutls (a matrix object that is the return of cbw537::summary.cbw()) applied to each element of thetamls
+- logmargls (a numeric object that is the logmarglik of each model in
+frmlsls
+- indbest (the index of the best model in terms of logmarglik ranking).
+
+```{r}
+# not graded
+mvrCapmPrice = function(prmnames, datIS, trainsize = 20){
+
+  frmlsls = makemodelformulasintoffon(prmnames)
+
+  thetamls     = list()
+  summaryoutls = list()
+  logmargls    = numeric(length(frmlsls))
+
+  for(i in 1:length(frmlsls)){
+    frm = frmlsls[[i]]
+
+    thetam = cbw537::MCMCsureg(
+      modelfrm = frm,
+      data     = datIS,
+      trainsize = trainsize,
+      mvr = FALSE
+    )
+
+    thetamls[[i]]     = thetam
+    summaryoutls[[i]] = cbw537::summary.cbw(thetam)
+    logmargls[i]      = cbw537::logmarglik(thetam)
+  }
+
+  indbest = which.max(logmargls)
+
+  out = list(
+    frmlsls=frmlsls,
+    thetamls=thetamls,
+    summaryoutls=summaryoutls,
+    logmargls=logmargls,
+    indbest=indbest
+  )
+  return(out)
+}
+
+
+
+```
+
+Use mvrcapmprice with prmnames = names(prmdf)[1:3], datIS = prmdfIS and trainsize = 20 and answer the following questions.  Paste the answers into **assg4ques3** on canvas after doing round(ans,3).
+
+b) What is the log marginal likelihood of the best model? 
+
+```{r}
+q3 = mvrCapmPrice(prmnames = names(prmdf)[1:3],
+                  datIS = prmdfIS,
+                  trainsize = 20)
+
+best_id = q3$indbest
+ans = q3$logmargls[best_id]
+
+round(ans, 3)
+
+
+```
+
+c) How many assets are priced by Mkt in the best model? 
+
+```{r}
+best_index = q3$indbest
+best_model = q3$frmlsls[[best_index]]
+
+ans_c = length(best_model)
+ans_c
+
+
+
+
+```
+
+d) What is the log marginal likelihood of the second best model in terms of log marg rankings? 
+
+```{r}
+logmargs = unlist(q3$logmargls)
+second_best_index = order(logmargs, decreasing = TRUE)[2]
+
+ans_d = logmargs[second_best_index]
+
+round(ans_d, 3)
+
+
+```
+
